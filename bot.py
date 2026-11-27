@@ -1,112 +1,81 @@
 
 import os
-import threading
+import requests
 from flask import Flask
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import (
-    Application, CommandHandler, CallbackQueryHandler,
-    MessageHandler, ContextTypes, filters
-)
+from threading import Thread
+from telegram import Update
+from telegram.ext import Application, CommandHandler, MessageHandler, ContextTypes, filters
 
-# Web server
 web = Flask(__name__)
 
 @web.route("/")
 def home():
-    return "Nova AI Assistant is Live! 🚀"
+    return "Nova AI Assistant is Online!"
 
 def run_web():
-    web.run(
-        host="0.0.0.0",
-        port=int(os.environ.get("PORT", 10000))
-    )
+    web.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
 
-threading.Thread(target=run_web, daemon=True).start()
+Thread(target=run_web, daemon=True).start()
 
-# Configuration
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-GROQ_KEY = os.getenv("GROQ_API_KEY")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
-def main_keyboard():
-    return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("🤖 AI Chat", callback_data="chat"),
-            InlineKeyboardButton("🌍 Translation", callback_data="translate")
-        ],
-        [
-            InlineKeyboardButton("✍️ Writing", callback_data="writing"),
-            InlineKeyboardButton("💻 Coding", callback_data="coding")
-        ],
-        [
-            InlineKeyboardButton("ℹ️ Help", callback_data="help")
-        ]
-    ])
+def ask_nova(question):
+    if not GROQ_API_KEY:
+        return "AI key is missing. Please check Render Environment."
+
+    try:
+        response = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {GROQ_API_KEY}",
+                "Content-Type": "application/json"
+            },
+            json={
+                "model": "openai/gpt-oss-20b",
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": "You are Nova AI Assistant. Answer any user question helpfully, accurately, and in the language the user uses."
+                    },
+                    {"role": "user", "content": question}
+                ],
+                "max_completion_tokens": 1500
+            },
+            timeout=45
+        )
+        response.raise_for_status()
+        return response.json()["choices"][0]["message"]["content"]
+
+    except requests.exceptions.RequestException:
+        return "Sorry, AI is temporarily unavailable. Please try again."
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Welcome to Nova AI Assistant! 🚀\n\n"
-        "Your multilingual AI assistant.\n"
-        "Send a message to get started!",
-        reply_markup=main_keyboard()
-    )
-
-async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "Nova AI Assistant\n\n"
-        "• AI Chat\n"
-        "• Translation\n"
-        "• Writing Help\n"
-        "• Coding Help\n\n"
-        "Send your message to begin."
-    )
-
-async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-
-    messages = {
-        "chat": "🤖 Send me a question for AI chat.",
-        "translate": "🌍 Send text and mention the target language.",
-        "writing": "✍️ Send the text you want help writing.",
-        "coding": "💻 Send your coding question.",
-        "help": "Use /start to open Nova's menu."
-    }
-
-    await query.message.reply_text(
-        messages.get(query.data, "Choose an option."),
-        reply_markup=main_keyboard()
+        "Hello! I am Nova AI Assistant. Ask me anything! 🤖"
     )
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not GROQ_KEY:
-        await update.message.reply_text(
-            "Nova AI is not connected yet. Please configure GROQ_API_KEY."
-        )
-        return
+    question = update.message.text
+    waiting = await update.message.reply_text("Thinking... 🤖")
 
-    await update.message.reply_text(
-        "AI connection will be added in the next step. 🚀"
-    )
+    answer = await __import__("asyncio").to_thread(ask_nova, question)
 
-async def main():
+    await waiting.delete()
+
+    for i in range(0, len(answer), 4000):
+        await update.message.reply_text(answer[i:i+4000])
+
+def main():
     if not BOT_TOKEN:
-        raise ValueError("BOT_TOKEN environment variable is missing.")
+        raise ValueError("BOT_TOKEN missing!")
 
     app = Application.builder().token(BOT_TOKEN).build()
-
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("help", help_cmd))
-    app.add_handler(CallbackQueryHandler(buttons))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 
-    print("Nova AI Assistant is starting...")
-    await app.initialize()
-    await app.start()
-    await app.updater.start_polling()
-
-    import asyncio
-    await asyncio.Event().wait()
+    print("Nova AI is running!")
+    app.run_polling()
 
 if __name__ == "__main__":
-    import asyncio
-    asyncio.run(main())
+    main()
