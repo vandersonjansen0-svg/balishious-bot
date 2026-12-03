@@ -1,6 +1,7 @@
 
 import os
 import requests
+import asyncio
 from flask import Flask
 from threading import Thread
 from telegram import Update
@@ -65,13 +66,49 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     for i in range(0, len(answer), 4000):
         await update.message.reply_text(answer[i:i+4000])
+async def image_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    prompt = " ".join(context.args).strip()
 
+    if not prompt:
+        await update.message.reply_text(
+            "Please tell me what image you want. Example: /image a cute cat"
+        )
+        return
+
+    waiting = await update.message.reply_text(
+        "🎨 Nova is creating your image. Please wait..."
+    )
+
+    try:
+        encoded_prompt = requests.utils.quote(prompt, safe="")
+        url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=1024&height=1024"
+
+        response = await asyncio.to_thread(
+            requests.get, url, timeout=120
+        )
+        response.raise_for_status()
+
+        if not response.headers.get("Content-Type", "").startswith("image/"):
+            raise ValueError("The image service did not return an image.")
+
+        await waiting.delete()
+
+        await update.message.reply_photo(
+            photo=response.content,
+            caption=prompt[:1024]
+        )
+
+    except Exception as e:
+        await waiting.edit_text(
+            f"Sorry, image generation failed. Please try again. ({str(e)[:200]})"
+        )
 def main():
     if not BOT_TOKEN:
         raise ValueError("BOT_TOKEN missing!")
 
     app = Application.builder().token(BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("image", image_cmd))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 
     print("Nova AI is running!")
